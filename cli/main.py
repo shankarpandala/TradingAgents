@@ -498,15 +498,33 @@ def get_user_selections():
             box_content += f"\n[dim]Default: {default}[/dim]"
         return Panel(box_content, border_style="blue", padding=(1, 2))
 
+    # Step 0: Market Preset
+    console.print(
+        create_question_box(
+            "Step 0: Market Preset",
+            "Select market preset: 'global' (default) or 'india' (NSE/BSE with RBI/SEBI context)",
+            "global",
+        )
+    )
+    market_preset = typer.prompt("", default="global").strip().lower()
+    is_india = market_preset == "india"
+
     # Step 1: Ticker symbol
+    if is_india:
+        ticker_help = "Enter NSE ticker with .NS suffix or BSE with .BO (examples: RELIANCE.NS, TCS.NS, HDFCBANK.BO, INFY.NS)"
+        ticker_default = "RELIANCE.NS"
+    else:
+        ticker_help = "Enter the exact ticker symbol to analyze, including exchange suffix when needed (examples: SPY, CNC.TO, 7203.T, 0700.HK)"
+        ticker_default = "SPY"
+
     console.print(
         create_question_box(
             "Step 1: Ticker Symbol",
-            "Enter the exact ticker symbol to analyze, including exchange suffix when needed (examples: SPY, CNC.TO, 7203.T, 0700.HK)",
-            "SPY",
+            ticker_help,
+            ticker_default,
         )
     )
-    selected_ticker = get_ticker()
+    selected_ticker = get_ticker(default=ticker_default)
 
     # Step 2: Analysis date
     default_date = datetime.datetime.now().strftime("%Y-%m-%d")
@@ -598,12 +616,13 @@ def get_user_selections():
         "google_thinking_level": thinking_level,
         "openai_reasoning_effort": reasoning_effort,
         "anthropic_effort": anthropic_effort,
+        "market_preset": market_preset,
     }
 
 
-def get_ticker():
+def get_ticker(default="SPY"):
     """Get ticker symbol from user input."""
-    return typer.prompt("", default="SPY")
+    return typer.prompt("", default=default)
 
 
 def get_analysis_date():
@@ -919,8 +938,15 @@ def run_analysis():
     # First get all user selections
     selections = get_user_selections()
 
-    # Create config with selected research depth
-    config = DEFAULT_CONFIG.copy()
+    # Create config based on market preset
+    is_india = selections.get("market_preset") == "india"
+    if is_india:
+        from tradingagents.india.config import get_india_config
+        from tradingagents.india.trading_graph import IndiaTradingAgentsGraph
+        config = get_india_config()
+    else:
+        config = DEFAULT_CONFIG.copy()
+
     config["max_debate_rounds"] = selections["research_depth"]
     config["max_risk_discuss_rounds"] = selections["research_depth"]
     config["quick_think_llm"] = selections["shallow_thinker"]
@@ -940,12 +966,20 @@ def run_analysis():
     selected_analyst_keys = [a for a in ANALYST_ORDER if a in selected_set]
 
     # Initialize the graph with callbacks bound to LLMs
-    graph = TradingAgentsGraph(
-        selected_analyst_keys,
-        config=config,
-        debug=True,
-        callbacks=[stats_handler],
-    )
+    if is_india:
+        graph = IndiaTradingAgentsGraph(
+            selected_analyst_keys,
+            config=config,
+            debug=True,
+            callbacks=[stats_handler],
+        )
+    else:
+        graph = TradingAgentsGraph(
+            selected_analyst_keys,
+            config=config,
+            debug=True,
+            callbacks=[stats_handler],
+        )
 
     # Initialize message buffer with selected analysts
     message_buffer.init_for_analysis(selected_analyst_keys)
